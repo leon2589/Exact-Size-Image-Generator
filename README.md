@@ -1,1 +1,0 @@
-# Exact-Size-Image-Generator

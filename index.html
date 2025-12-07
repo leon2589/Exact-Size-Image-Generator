@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Exact Size Image Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lucide/0.263.1/lucide.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen flex items-center justify-center p-4">
+
+    <div class="bg-white rounded-xl shadow-lg w-full max-w-md overflow-hidden">
+        <!-- Header -->
+        <div class="bg-blue-600 p-6 text-white text-center">
+            <i data-lucide="image" class="w-12 h-12 mx-auto mb-3 opacity-90"></i>
+            <h1 class="text-2xl font-bold">Dummy Image Generator</h1>
+            <p class="text-blue-100 mt-1 text-sm">Create valid images of precise file sizes</p>
+        </div>
+
+        <!-- Content -->
+        <div class="p-6 space-y-6">
+            
+            <!-- Controls -->
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Target File Size (MB)</label>
+                    <div class="relative">
+                        <input type="number" id="sizeInput" value="10" min="0.1" step="0.1" max="500"
+                            class="block w-full pl-4 pr-12 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors text-lg font-mono">
+                        <span class="absolute right-4 top-3.5 text-gray-500 font-medium">MB</span>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-2">
+                        Generates an uncompressed BMP file to guarantee exact size.
+                    </p>
+                </div>
+
+                <div class="bg-blue-50 rounded-lg p-4 border border-blue-100">
+                    <h3 class="text-sm font-semibold text-blue-800 mb-2 flex items-center">
+                        <i data-lucide="info" class="w-4 h-4 mr-2"></i> How it works
+                    </h3>
+                    <p class="text-sm text-blue-700 leading-relaxed">
+                        To match the exact byte count, this tool generates a standard BMP image filled with random noise. BMPs do not use compression, allowing us to calculate the exact dimensions needed to hit the target size.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Action Button -->
+            <button onclick="generateImage()" id="generateBtn"
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-lg shadow-md transition-all transform active:scale-[0.98] flex items-center justify-center gap-2 group">
+                <span>Generate & Download</span>
+                <i data-lucide="download" class="w-5 h-5 group-hover:translate-y-0.5 transition-transform"></i>
+            </button>
+
+            <!-- Status -->
+            <div id="statusArea" class="hidden text-center animate-pulse">
+                <span class="text-sm font-medium text-gray-600">Generating noise pattern...</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Initialize Icons
+        lucide.createIcons();
+
+        function generateImage() {
+            const btn = document.getElementById('generateBtn');
+            const status = document.getElementById('statusArea');
+            const mbInput = document.getElementById('sizeInput').value;
+            
+            // Validate
+            if (!mbInput || mbInput <= 0) {
+                alert("Please enter a valid file size greater than 0.");
+                return;
+            }
+
+            // UI State: Loading
+            const originalText = btn.innerHTML;
+            btn.disabled = true;
+            btn.classList.add('opacity-75', 'cursor-not-allowed');
+            status.classList.remove('hidden');
+
+            // Use setTimeout to allow UI to update before heavy processing
+            setTimeout(() => {
+                try {
+                    const sizeInBytes = Math.floor(mbInput * 1024 * 1024);
+                    const blob = createBMP(sizeInBytes);
+                    downloadBlob(blob, `test_image_${mbInput}MB.bmp`);
+                } catch (e) {
+                    console.error(e);
+                    alert("Error generating image. The size might be too large for your browser memory.");
+                } finally {
+                    // Reset UI
+                    btn.disabled = false;
+                    btn.classList.remove('opacity-75', 'cursor-not-allowed');
+                    btn.innerHTML = originalText;
+                    status.classList.add('hidden');
+                    lucide.createIcons(); // Re-init icons if button rebuilt
+                }
+            }, 100);
+        }
+
+        function createBMP(targetSize) {
+            // BMP Header Size = 54 bytes
+            const headerSize = 54;
+            
+            if (targetSize < headerSize) {
+                throw new Error("Size too small for BMP header");
+            }
+
+            const dataSize = targetSize - headerSize;
+            
+            // Calculate dimensions
+            // dataSize = Width * Height * 3 (RGB)
+            // We want a square-ish image.
+            // Sqrt(dataSize / 3) approx side length
+            // We need Width to be a multiple of 4 for simplest padding handling in BMP (though we can handle padding, multiple of 4 is easiest)
+            
+            let width = Math.floor(Math.sqrt(dataSize / 3));
+            // Ensure width is a multiple of 4 to avoid padding calculations
+            width = width - (width % 4); 
+            if (width === 0) width = 4; // Safety minimum
+
+            const stride = width * 3;
+            let height = Math.floor(dataSize / stride);
+            
+            // Recalculate exact used size so far
+            const usedDataSize = stride * height;
+            const remainingBytes = dataSize - usedDataSize;
+
+            // Initialize buffer
+            // We allocate the exact target size
+            const buffer = new ArrayBuffer(targetSize);
+            const view = new DataView(buffer);
+            const data = new Uint8Array(buffer);
+
+            // --- BMP HEADER ---
+            // 'BM' signature
+            view.setUint8(0, 0x42);
+            view.setUint8(1, 0x4D);
+            // File size
+            view.setUint32(2, targetSize, true); // true = little-endian
+            // Reserved
+            view.setUint16(6, 0, true);
+            view.setUint16(8, 0, true);
+            // Pixel data offset
+            view.setUint32(10, 54, true);
+
+            // --- DIB HEADER (BITMAPINFOHEADER) ---
+            // Header size
+            view.setUint32(14, 40, true);
+            // Width
+            view.setInt32(18, width, true);
+            // Height
+            view.setInt32(22, height, true);
+            // Planes
+            view.setUint16(26, 1, true);
+            // Bits per pixel (24 for RGB)
+            view.setUint16(28, 24, true);
+            // Compression (0 = none)
+            view.setUint32(30, 0, true);
+            // Image size (can be 0 for uncompressed, but let's set it)
+            view.setUint32(34, usedDataSize, true); // Only pixel array size
+            // X pixels per meter
+            view.setInt32(38, 2835, true); // ~72 DPI
+            // Y pixels per meter
+            view.setInt32(42, 2835, true);
+            // Colors in color table
+            view.setUint32(46, 0, true);
+            // Important color count
+            view.setUint32(50, 0, true);
+
+            // --- PIXEL DATA ---
+            // Fill with random noise for visual "static" look
+            // Starting from offset 54
+            // We fill strictly the calculated pixel area
+            let offset = 54;
+            const endOfPixels = offset + usedDataSize;
+            
+            // Optimization: Fill with random data in chunks or just simple pattern
+            // A simple fast repeatable noise or gradient is faster than Math.random() for 10MB
+            for (let i = offset; i < endOfPixels; i++) {
+                // Simple pseudo-random using index
+                data[i] = (i * 123 + (i % 255)) % 256;
+            }
+
+            // --- PADDING/FILLER ---
+            // If the calculated W*H*3 didn't exactly match targetSize - 54 (due to integer division),
+            // we have 'remainingBytes' left at the end of the file.
+            // BMP parsers usually ignore extra data at EOF or treat it as metadata/junk.
+            // We just fill it to ensure file size matches exactly.
+            for (let i = endOfPixels; i < targetSize; i++) {
+                data[i] = 0; 
+            }
+
+            return new Blob([buffer], { type: "image/bmp" });
+        }
+
+        function downloadBlob(blob, fileName) {
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+        }
+    </script>
+</body>
+</html>
